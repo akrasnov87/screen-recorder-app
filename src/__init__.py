@@ -1,2 +1,2 @@
 """Screen Recorder & Transcriber package."""
-__version__ = "1.13.20"
+__version__ = "1.14.0"
