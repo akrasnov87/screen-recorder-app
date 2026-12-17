@@ -778,14 +778,18 @@ class ConfigManager:
     def _server_bridge(self):
         """Мост Config API (пересоздаётся при смене sync-настроек).
 
+        Ключ берётся через get_sync_settings() — он расшифровывает
+        значения с префиксом 'enc:' (Fernet). Напрямую из config
+        читать нельзя: там хранится шифротекст.
+
         Кэш лежит рядом с config.json — не засоряем системную папку
         и упрощаем тестирование с временным config.
         """
         from .server_config import ServerConfigBridge
 
-        sync_cfg = self.config.get("sync") or {}
-        base_url = str(sync_cfg.get("base_url") or "").rstrip("/")
-        api_key = str(sync_cfg.get("api_key") or "")
+        sync_settings = self.get_sync_settings()
+        base_url = str(sync_settings.get("base_url") or "").rstrip("/")
+        api_key = str(sync_settings.get("api_key") or "")
         bridge = self._bridge
         if (
             bridge is None
