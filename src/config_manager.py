@@ -490,6 +490,9 @@ class ConfigManager:
 
         self._key_file = self.config_path.parent / _KEY_FILE_NAME
         self._fernet: Optional[Fernet] = None
+        # синхронизация с сервером (этап 6): мост и защитный флаг
+        self._bridge = None
+        self._sync_in_progress = False
 
         log.info("Инициализация ConfigManager: %s", self.config_path)
         self.config: Dict[str, Any] = self.get_defaults()
@@ -744,6 +747,10 @@ class ConfigManager:
             log.info("Файл конфигурации не найден, используются "
                      "значения по умолчанию")
             self.config = self.get_defaults()
+
+        # Этап 6: pull общих справочников/настроек с сервера.
+        # Никаких исключений наружу — офлайн работаем с локальным config.
+        self._server_sync_pull()
         return self.config
 
     def save(self, config: Dict[str, Any] | None = None) -> None:
@@ -758,6 +765,110 @@ class ConfigManager:
             log.info("Конфигурация сохранена")
         except Exception as exc:
             log.error("Ошибка сохранения конфигурации: %s", exc)
+            return
+
+        # Этап 6: push изменённых общих секций на сервер (best effort).
+        # Во время pull-сохранения флаг поднят — push не запускаем.
+        if not self._sync_in_progress:
+            self._server_sync_push()
+
+    # ------------------------------------------------------------------
+    # Синхронизация с сервером: справочники и настройки (этап 6)
+    # ------------------------------------------------------------------
+    def _server_bridge(self):
+        """Мост Config API (пересоздаётся при смене sync-настроек).
+
+        Кэш лежит рядом с config.json — не засоряем системную папку
+        и упрощаем тестирование с временным config.
+        """
+        from .server_config import ServerConfigBridge
+
+        sync_cfg = self.config.get("sync") or {}
+        base_url = str(sync_cfg.get("base_url") or "").rstrip("/")
+        api_key = str(sync_cfg.get("api_key") or "")
+        bridge = self._bridge
+        if (
+            bridge is None
+            or bridge.base_url != base_url
+            or bridge.api_key != api_key
+        ):
+            bridge = ServerConfigBridge(
+                base_url=base_url,
+                api_key=api_key,
+                cache_path=(
+                    self.config_path.parent / "server_config_cache.json"
+                ),
+            )
+            self._bridge = bridge
+        return bridge
+
+    def _server_sync_pull(self) -> None:
+        """Pull общих секций с сервера (при старте). Исключений не бросает."""
+        try:
+            bridge = self._server_bridge()
+            if not bridge.configured:
+                return
+            if bridge.pull(self.config):
+                self._sync_in_progress = True
+                try:
+                    self.save()
+                finally:
+                    self._sync_in_progress = False
+                log.info(
+                    "Config: применены справочники/настройки с сервера, "
+                    "сохранены локально"
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Config: синхронизация с сервером (pull) не удалась: %s", exc)
+
+    def _server_sync_push(self) -> None:
+        """Push изменённых секций после save(). Исключений не бросает."""
+        try:
+            bridge = self._server_bridge()
+            if not bridge.configured:
+                return
+            summary = bridge.diff_and_push(self.config)
+            pushed_collections = list(summary.get("collections") or {})
+            if pushed_collections or summary.get("settings"):
+                log.info(
+                    "Config: отправлено на сервер: коллекции=%s, "
+                    "ключей настроек=%d",
+                    pushed_collections, summary.get("settings", 0),
+                )
+            if summary.get("errors"):
+                log.warning(
+                    "Config: не все изменения ушли на сервер: %s "
+                    "(повторится при следующем сохранении)",
+                    summary["errors"],
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Config: синхронизация с сервером (push) не удалась: %s", exc)
+
+    def pull_config_from_server(self) -> bool:
+        """Ручной pull (кнопка в настройках / скрипт). True — config изменён."""
+        bridge = self._server_bridge()
+        if not bridge.configured:
+            log.info("Config: синхронизация не настроена (sync.base_url/api_key)")
+            return False
+        changed = bridge.pull(self.config)
+        if changed:
+            self._sync_in_progress = True
+            try:
+                self.save()
+            finally:
+                self._sync_in_progress = False
+        return changed
+
+    def push_config_to_server(self, import_all: bool = False) -> dict:
+        """Ручной push. import_all=True — полная выгрузка (мастер импорта)."""
+        bridge = self._server_bridge()
+        if not bridge.configured:
+            return {"error": "синхронизация не настроена (sync.base_url/api_key)"}
+        if import_all:
+            summary = bridge.push_all(self.config)
+            log.info("Config: полный импорт на сервер: %s", summary)
+            return summary
+        return bridge.diff_and_push(self.config)
 
     @staticmethod
     def _merge(base: Dict[str, Any],
