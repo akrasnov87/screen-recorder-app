@@ -211,8 +211,12 @@ QTreeWidget::item,
 QTreeView::item {
     padding: 3px 6px;
     margin: 0;
-    border: none;
-    /* Убрано color: palette(text), чтобы разрешить перекраску статусов */
+    /* ВАЖНО: не добавлять сюда border (даже "border: none")!
+       Объявление border переводит отрисовку ячеек в stylesheet-режим,
+       и Qt начинает игнорировать фон/цвет, заданные кодом через
+       item.setBackground()/setForeground() — подсветка цветов тегов
+       и статусов задач становилась невидимой (белый текст на белом).
+       Также убрано color: palette(text) — чтобы разрешить перекраску. */
 }
 
 QTableWidget::item:alternate,
