@@ -67,6 +67,12 @@ SETTINGS_SCALAR_MAP: Dict[str, Tuple[str, ...]] = {
     "glossary.send_to_deepseek": ("glossary", "send_to_deepseek"),
 }
 
+# Служебный проект старого механизма синхронизации справочников
+# (записи-конфиги в проекте «_config»). Не является частью
+# справочника проектов — никогда не пушить и не применять из
+# серверного среза (защита от фантомного проекта в настройках).
+_SERVICE_PROJECT_NAME = "_config"
+
 
 def _get_path(cfg: Dict[str, Any], path: Tuple[str, ...]) -> Any:
     node: Any = cfg
@@ -105,6 +111,7 @@ def collections_from_config(cfg: Dict[str, Any]) -> Dict[str, List[Dict[str, Any
          "sort_order": i, "is_active": True}
         for i, p in enumerate(cfg.get("projects") or [])
         if isinstance(p, dict) and p.get("name")
+        and str(p.get("name")) != _SERVICE_PROJECT_NAME
     ]
     categories = [
         {"name": str(c.get("name") or ""), "sort_order": i, "is_active": True}
@@ -162,6 +169,44 @@ def collections_from_config(cfg: Dict[str, Any]) -> Dict[str, List[Dict[str, Any
     }
 
 
+def _merge_projects(
+    server_items: List[Dict[str, Any]],
+    local_items: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    Слияние справочника проектов при применении серверного среза.
+
+    Сервер главенствует (состав и порядок проектов), но с двумя
+    защитами:
+      • служебный проект «_config» (старый механизм записей-конфигов)
+        исключается — это не часть справочника;
+      • если server-side chat_id пуст, а локальный (по имени) непуст —
+        сохраняется локальный. Это защита от затирания номеров чатов
+        пустыми значениями, когда серверная копия не заполнена
+        (инцидент 2026-12-17: миграция не перенесла chat_id в таблицу
+        projects, и pull при старте обнулил локальные значения).
+    """
+    local_by_name = {
+        str(p.get("name") or ""): p
+        for p in local_items if isinstance(p, dict)
+    }
+    merged: List[Dict[str, Any]] = []
+    for item in server_items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        if name == _SERVICE_PROJECT_NAME:
+            continue
+        item = dict(item)
+        if not str(item.get("chat_id") or ""):
+            loc = local_by_name.get(name)
+            loc_chat = str(loc.get("chat_id") or "") if loc else ""
+            if loc_chat:
+                item["chat_id"] = loc_chat
+        merged.append(item)
+    return merged
+
+
 def apply_snapshot(snapshot: Dict[str, Any], cfg: Dict[str, Any]) -> bool:
     """
     Применяет срез сервера к локальному config (сервер главенствует).
@@ -179,7 +224,16 @@ def apply_snapshot(snapshot: Dict[str, Any], cfg: Dict[str, Any]) -> bool:
             cfg[section] = new
             changed = True
 
-    _replace("projects", snapshot.get("projects") or [])
+    # проекты — с защищённым слиянием (фильтр «_config» + сохранение
+    # непустых локальных chat_id при пустых серверных)
+    server_projects = snapshot.get("projects")
+    if isinstance(server_projects, list):
+        local_projects = cfg.get("projects") or []
+        merged = _merge_projects(server_projects, local_projects)
+        if _norm(merged) != _norm(local_projects):
+            cfg["projects"] = merged
+            changed = True
+
     _replace("categories", snapshot.get("categories") or [])
     _replace("tags", snapshot.get("tags") or [])
     _replace("employees", snapshot.get("employees") or [])

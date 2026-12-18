@@ -649,49 +649,25 @@ class SyncWindow(QDialog):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
+        # 1.14.3: старые кнопки push/pull справочников (механизм записей
+        # в проекте «_config») УДАЛЕНЫ — с сервера v2 справочники
+        # синхронизируются автоматически через Config API при старте
+        # (pull) и при каждом сохранении конфигурации (diff-push).
+        # Ручной push/pull того же содержимого конфликтдовал с автосинком
+        # и 18.12 чуть не затёр последнюю копию справочников на сервере.
         info = QLabel(
-            "Синхронизация справочников <b>проектов</b> и "
-            "<b>тегов</b> между локальным конфигом и сервером.\n\n"
-            "Справочники хранятся на сервере в виде специальных "
-            "записей в проекте <code>_config</code>."
+            "Справочники <b>проектов</b> и <b>тегов</b> синхронизируются "
+            "с сервером <b>автоматически</b>: при запуске приложения "
+            "серверные значения применяются локально, при сохранении "
+            "настроек — изменённые коллекции отправляются на сервер "
+            "(Config API, сервер v2+).<br><br>"
+            "Ручная публикация справочников записями в служебный проект "
+            "<code>_config</code> устарела и отключена — ниже только "
+            "просмотр текущего состояния."
         )
         info.setWordWrap(True)
         info.setStyleSheet("QLabel { color: #666; }")
         layout.addWidget(info)
-
-        btns = QHBoxLayout()
-
-        self.push_configs_btn = QPushButton(
-            "Отправить справочники на сервер (push)"
-        )
-        self.push_configs_btn.clicked.connect(
-            self._on_push_configs
-        )
-        btns.addWidget(self.push_configs_btn)
-
-        self.pull_configs_btn = QPushButton(
-            "Скачать справочники с сервера (pull)"
-        )
-        self.pull_configs_btn.clicked.connect(
-            self._on_pull_configs
-        )
-        btns.addWidget(self.pull_configs_btn)
-
-        btns.addStretch()
-        layout.addLayout(btns)
-
-        btns2 = QHBoxLayout()
-
-        self.sync_configs_btn = QPushButton(
-            "Синхронизировать (push + pull)"
-        )
-        self.sync_configs_btn.clicked.connect(
-            self._on_sync_configs
-        )
-        btns2.addWidget(self.sync_configs_btn)
-
-        btns2.addStretch()
-        layout.addLayout(btns2)
 
         preview_header = QHBoxLayout()
         preview_header.addWidget(
@@ -860,8 +836,6 @@ class SyncWindow(QDialog):
             self.download_manual_btn,
             self.pull_btn, self.pull_full_btn,
             self.reset_revision_btn,
-            self.push_configs_btn, self.pull_configs_btn,
-            self.sync_configs_btn,
         ):
             w.setEnabled(not busy)
 
@@ -2284,153 +2258,11 @@ class SyncWindow(QDialog):
     # ------------------------------------------------------------------
     # Справочники
     # ------------------------------------------------------------------
-    def _on_push_configs(self) -> None:
-        manager = self._get_manager()
-        if not manager.is_configured():
-            QMessageBox.warning(
-                self, "Синхронизация",
-                "Укажите base_url и api_key в "
-                "Настройки → Синхронизация.",
-            )
-            return
-
-        reply = QMessageBox.question(
-            self, "Push справочников",
-            "Локальные справочники проектов и тегов будут "
-            "отправлены на сервер и перезапишут серверные.\n\n"
-            "Продолжить?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-
-        self._append_log("Push справочников на сервер…")
-
-        async def _factory(progress):
-            return await manager.push_configs(
-                progress_cb=progress
-            )
-
-        def _on_ok(result: Dict[str, Any]) -> None:
-            self._append_log(
-                f"Push справочников завершён: "
-                f"projects={'OK' if result.get('projects') else '—'}, "
-                f"tags={'OK' if result.get('tags') else '—'}"
-            )
-            QMessageBox.information(
-                self, "Синхронизация",
-                "Справочники отправлены на сервер.",
-            )
-
-        self._start_worker(_factory, on_ok=_on_ok)
-
-    def _on_pull_configs(self) -> None:
-        manager = self._get_manager()
-        if not manager.is_configured():
-            QMessageBox.warning(
-                self, "Синхронизация",
-                "Укажите base_url и api_key в "
-                "Настройки → Синхронизация.",
-            )
-            return
-
-        reply = QMessageBox.question(
-            self, "Pull справочников",
-            "Серверные справочники проектов и тегов будут "
-            "применены локально и перезапишут текущие.\n\n"
-            "Продолжить?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-
-        self._append_log("Pull справочников с сервера…")
-
-        async def _factory(progress):
-            return await manager.pull_configs(
-                progress_cb=progress
-            )
-
-        def _on_ok(result: Dict[str, Any]) -> None:
-            self._append_log(
-                f"Pull справочников: "
-                f"projects={'OK' if result['projects'] else 'нет'}, "
-                f"tags={'OK' if result['tags'] else 'нет'}, "
-                f"errors={len(result['errors'])}"
-            )
-            self._refresh_configs_preview()
-
-            if result["errors"]:
-                QMessageBox.warning(
-                    self, "Синхронизация",
-                    "Ошибки при pull:\n\n"
-                    + "\n".join(result["errors"][:20]),
-                )
-            else:
-                QMessageBox.information(
-                    self, "Синхронизация",
-                    f"Справочники обновлены.\n"
-                    f"Проекты: "
-                    f"{'да' if result['projects'] else 'нет'}\n"
-                    f"Теги: {'да' if result['tags'] else 'нет'}",
-                )
-
-        self._start_worker(_factory, on_ok=_on_ok)
-
-    def _on_sync_configs(self) -> None:
-        manager = self._get_manager()
-        if not manager.is_configured():
-            QMessageBox.warning(
-                self, "Синхронизация",
-                "Укажите base_url и api_key в "
-                "Настройки → Синхронизация.",
-            )
-            return
-
-        reply = QMessageBox.question(
-            self, "Синхронизация справочников",
-            "Локальные справочники будут отправлены на сервер, "
-            "затем серверные — применены локально.\n\n"
-            "Продолжить?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-
-        self._append_log("Синхронизация справочников (push + pull)…")
-
-        async def _factory(progress):
-            return await manager.sync_configs(
-                direction="both",
-                progress_cb=progress,
-            )
-
-        def _on_ok(result: Dict[str, Any]) -> None:
-            self._append_log(
-                f"sync_configs: "
-                f"errors={len(result['errors'])}"
-            )
-            self._refresh_configs_preview()
-
-            if result["errors"]:
-                QMessageBox.warning(
-                    self, "Синхронизация",
-                    "Ошибки:\n\n"
-                    + "\n".join(result["errors"][:20]),
-                )
-            else:
-                QMessageBox.information(
-                    self, "Синхронизация",
-                    "Справочники синхронизированы.",
-                )
-
-        self._start_worker(_factory, on_ok=_on_ok)
+    # 1.14.3: обработчики _on_push_configs/_on_pull_configs/_on_sync_configs
+    # удалены вместе с кнопками вкладки «Справочники» — справочники
+    # синхронизируются автоматически через Config API (сервер v2+).
+    # Методы SyncManager.push_configs/pull_configs/sync_configs оставлены
+    # для отладки/скриптов, но из UI больше не вызываются.
 
     # ------------------------------------------------------------------
     # Закрытие
