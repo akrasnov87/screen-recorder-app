@@ -16,6 +16,30 @@ import sys
 from pathlib import Path
 
 
+def _setup_certifi() -> None:
+    """
+    Указывает OpenSSL использовать CA-бандл certifi.
+
+    На Windows системное хранилище сертификатов может не содержать
+    свежих корневых сертификатов Let's Encrypt (ISRG Root X2 / YE),
+    из-за чего HTTPS-запросы к сервисам с новой цепочкой завершаются
+    ошибкой "certificate has expired". Certifi поставляется с
+    регулярными обновлениями и решает эту проблему одинаково на
+    всех ОС.
+
+    Существующее значение SSL_CERT_FILE не перезаписывается —
+    пользовательский CA-бандл имеет приоритет.
+    """
+    try:
+        import certifi
+    except ImportError:
+        return
+
+    ca_file = certifi.where()
+    if ca_file and os.path.isfile(ca_file):
+        os.environ.setdefault("SSL_CERT_FILE", ca_file)
+
+
 def _setup_import_paths() -> Path:
     """
     Добавляет корень проекта (папку с src/) в sys.path.
@@ -101,6 +125,7 @@ def _print_missing_src_help(project_root: Path) -> None:
 
 
 def main() -> int:
+    _setup_certifi()
     project_root = _setup_import_paths()
 
     if not _check_src_exists(project_root):

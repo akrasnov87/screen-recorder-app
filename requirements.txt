@@ -7,6 +7,9 @@ aiohttp>=3.8.0
 # --- Хранение секретов и шифрование ---
 cryptography>=39.0.0
 
+# --- CA-сертификаты для HTTPS (актуальный бандл Mozilla) ---
+certifi>=2024.2.2
+
 # --- Keyring ---
 # На Windows keyring использует Windows Credential Manager.
 # Бэкенд требует pywin32-ctypes — без него keyring молча

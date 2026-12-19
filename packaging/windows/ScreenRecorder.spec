@@ -35,6 +35,10 @@ datas = [
     # Метаданные keyring.backends (нужны для правильного выбора
     # бэкенда — Windows / macOS / Linux SecretService).
     *collect_data_files("keyring.backends"),
+
+    # CA-бандл certifi (cacert.pem) — используется через
+    # SSL_CERT_FILE в run.py для проверки HTTPS-сертификатов.
+    *collect_data_files("certifi"),
 ]
 
 # --- Скрытые импорты ---
@@ -59,6 +63,9 @@ hiddenimports = [
     # Опциональные зависимости.
     "docx",
     "pypdf",
+
+    # CA-бандл.
+    "certifi",
 ]
 
 # --- Исключения ---
